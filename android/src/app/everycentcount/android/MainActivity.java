@@ -6,6 +6,9 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
+import android.content.ComponentName;
+import android.content.SharedPreferences;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -15,6 +18,7 @@ import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
+import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Button;
@@ -22,6 +26,8 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
     private static final String HOME = "https://everycentcount.vercel.app/home";
@@ -29,6 +35,7 @@ public final class MainActivity extends Activity {
     private LinearLayout errorPanel;
     private ProgressBar progress;
     private String retryUrl = HOME;
+    private volatile boolean appPageLoaded;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -72,6 +79,7 @@ public final class MainActivity extends Activity {
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        web.addJavascriptInterface(new AppBridge(), "EveryCentAndroid");
         CookieManager.getInstance().setAcceptCookie(true);
         web.setWebChromeClient(new WebChromeClient() {
             @Override public void onProgressChanged(WebView view, int value) {
@@ -90,7 +98,8 @@ public final class MainActivity extends Activity {
                 return true;
             }
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) {
-                if (isAppUrl(Uri.parse(url))) retryUrl = url;
+                appPageLoaded = isAppUrl(Uri.parse(url));
+                if (appPageLoaded) retryUrl = url;
                 errorPanel.setVisibility(View.GONE);
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
@@ -108,6 +117,50 @@ public final class MainActivity extends Activity {
 
     private boolean isAppUrl(Uri uri) {
         return "https".equals(uri.getScheme()) && "everycentcount.vercel.app".equals(uri.getHost()) && (uri.getPort() == -1 || uri.getPort() == 443);
+    }
+    private final class AppBridge {
+        private boolean isTrustedPage() {
+            return appPageLoaded;
+        }
+
+        @JavascriptInterface public boolean hasPaymentNotificationAccess() {
+            if (!isTrustedPage()) return false;
+            String enabled = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+            if (enabled == null) return false;
+            ComponentName expected = new ComponentName(MainActivity.this, PaymentNotificationListener.class);
+            for (String entry : enabled.split(":")) {
+                if (expected.equals(ComponentName.unflattenFromString(entry))) return true;
+            }
+            return false;
+        }
+
+        @JavascriptInterface public void openPaymentNotificationSettings() {
+            if (!isTrustedPage()) return;
+            runOnUiThread(() -> {
+                try { startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); }
+                catch (Exception ignored) { }
+            });
+        }
+
+        @JavascriptInterface public String getPaymentNotificationInbox() {
+            if (!isTrustedPage()) return "[]";
+            SharedPreferences prefs = getSharedPreferences(PaymentNotificationListener.PREFS, MODE_PRIVATE);
+            return prefs.getString(PaymentNotificationListener.INBOX, "[]");
+        }
+
+        @JavascriptInterface public void dismissPaymentNotification(String id) {
+            if (!isTrustedPage() || id == null || id.length() > 100) return;
+            SharedPreferences prefs = getSharedPreferences(PaymentNotificationListener.PREFS, MODE_PRIVATE);
+            JSONArray current;
+            try { current = new JSONArray(prefs.getString(PaymentNotificationListener.INBOX, "[]")); }
+            catch (Exception ignored) { current = new JSONArray(); }
+            JSONArray updated = new JSONArray();
+            for (int i = 0; i < current.length(); i++) {
+                JSONObject item = current.optJSONObject(i);
+                if (item != null && !id.equals(item.optString("id"))) updated.put(item);
+            }
+            prefs.edit().putString(PaymentNotificationListener.INBOX, updated.toString()).apply();
+        }
     }
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private void goBack() { if (web.canGoBack()) web.goBack(); else finish(); }

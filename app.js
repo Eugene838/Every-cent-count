@@ -32,6 +32,7 @@ let editingTransactionId = null;
 let editingRecurringId = null;
 let editingPaymentGroupId = null;
 let activeRecurringDeleteGroupId = null;
+let pendingNotificationImportId = null;
 let sessionRecoveryInProgress = false;
 let bulkEditMode = false;
 let activityWeekStart = /^\d{4}-\d{2}-\d{2}$/.test(requestedWeek || '') ? startOfWeek(new Date(`${requestedWeek}T00:00:00`)) : startOfWeek(new Date());
@@ -226,6 +227,36 @@ function render() {
   renderMetricDetails(transactions); renderCategories(transactions); renderTransactions(data.transactions); renderChart(data.transactions); renderInsight(spending, income, used); renderDescriptionSuggestions();
 }
 
+function renderPaymentNotificationInbox() {
+  const bridge = window.EveryCentAndroid;
+  const section = $('#paymentNotificationSection');
+  if (!bridge || !section) return;
+  section.hidden = false;
+  const accessEnabled = bridge.hasPaymentNotificationAccess();
+  $('#paymentNotificationAccess').hidden = accessEnabled;
+  $('#paymentNotificationStatus').textContent = accessEnabled
+    ? 'Notification text is checked on this device for likely payment alerts. Review each alert before saving it.'
+    : 'Android permission lets the app read notifications from apps on this device. Likely payment alerts are matched locally; nothing is added until you review and save it.';
+  let items = [];
+  try { items = JSON.parse(bridge.getPaymentNotificationInbox() || '[]'); } catch { items = []; }
+  if (!Array.isArray(items) || !items.length) {
+    $('#paymentNotificationList').innerHTML = '<p class="payment-notification-empty">No payment alerts to review yet.</p>';
+    return;
+  }
+  $('#paymentNotificationList').innerHTML = items.map(item => {
+    const amount = Number(item.amount) > 0 ? money(Number(item.amount)) : 'Enter amount';
+    return `<article class="payment-notification-item"><div class="payment-notification-copy"><strong>${escapeHTML(item.title || item.appName || 'Payment alert')}</strong><small>${escapeHTML(item.appName || 'Android notification')} · ${escapeHTML(item.date || '')} ${escapeHTML(item.time || '')}</small><p>${escapeHTML(item.text || '')}</p></div><span class="payment-notification-amount">${amount}</span><div class="payment-notification-actions"><button type="button" class="review-payment-notification" data-id="${escapeHTML(item.id)}">Review</button><button type="button" class="dismiss-payment-notification" data-id="${escapeHTML(item.id)}">Dismiss</button></div></article>`;
+  }).join('');
+  $('#paymentNotificationList').querySelectorAll('.review-payment-notification').forEach(button => button.addEventListener('click', () => {
+    const item = items.find(entry => entry.id === button.dataset.id);
+    if (item) openTransactionModal(null, item);
+  }));
+  $('#paymentNotificationList').querySelectorAll('.dismiss-payment-notification').forEach(button => button.addEventListener('click', () => {
+    bridge.dismissPaymentNotification(button.dataset.id);
+    renderPaymentNotificationInbox();
+  }));
+}
+
 function renderMetricDetails(transactions) {
   [['income', 'incomeDetail'], ['expense', 'spendingDetail']].forEach(([type, target]) => {
     const entries = transactions.filter(entry => entry.type === type).sort((a, b) => b.date.localeCompare(a.date) || (b.createdAt || '').localeCompare(a.createdAt || ''));
@@ -375,7 +406,8 @@ function updateRecurrenceFields() {
   const allowsEndDate = recurrence !== 'once';
   $('#recurrenceEndField').hidden = !allowsEndDate;
 }
-function openTransactionModal(transaction = null) {
+function openTransactionModal(transaction = null, paymentNotification = null) {
+  pendingNotificationImportId = paymentNotification?.id || null;
   editingTransactionId = transaction?.recurring ? null : transaction?.id || null;
   editingRecurringId = transaction?.recurring ? transaction.recurringId : null;
   editingPaymentGroupId = transaction?.recurrenceGroupId || null;
@@ -406,6 +438,14 @@ function openTransactionModal(transaction = null) {
     form.elements.recurrence.value = 'once';
     form.elements.recurrenceEnd.value = '';
     editingPaymentGroupId = null;
+    if (paymentNotification) {
+      form.elements.description.value = paymentNotification.title || paymentNotification.appName || '';
+      form.elements.note.value = (paymentNotification.text || '').slice(0, 120);
+      form.elements.amount.value = Number(paymentNotification.amount) > 0 ? Number(paymentNotification.amount).toFixed(2) : '';
+      form.elements.date.value = paymentNotification.date || dateKey(new Date());
+      form.elements.time.value = paymentNotification.time || timeKey();
+      form.elements.category.value = 'Other';
+    }
   }
   updateRecurrenceFields();
   $('#recurringManager').hidden = !editingPaymentGroupId;
@@ -486,7 +526,12 @@ $('#transactionForm').addEventListener('submit', async (event) => {
     data.oneOffTransactions.push(transactionFromRow(row));
   } else if (editingTransactionId) data.oneOffTransactions = data.oneOffTransactions.map(x => x.id === editingTransactionId ? transactionFromRow(row) : x);
   else { data.oneOffTransactions.push(transactionFromRow(row)); transactionPage = 1; }
-  refreshScheduledTransactions(); editingTransactionId = null; editingRecurringId = null; editingPaymentGroupId = null; event.target.reset(); $('#transactionModal').close(); render();
+  const importedNotificationId = pendingNotificationImportId;
+  refreshScheduledTransactions(); editingTransactionId = null; editingRecurringId = null; editingPaymentGroupId = null; pendingNotificationImportId = null; event.target.reset(); $('#transactionModal').close(); render();
+  if (importedNotificationId && window.EveryCentAndroid) {
+    window.EveryCentAndroid.dismissPaymentNotification(importedNotificationId);
+    renderPaymentNotificationInbox();
+  }
 });
 document.querySelectorAll('.type-choice').forEach(button => button.addEventListener('click', () => setTransactionType(button.dataset.type)));
 $('#recurrenceInput').addEventListener('change', updateRecurrenceFields);
@@ -499,6 +544,7 @@ document.querySelectorAll('.metric-detail-trigger').forEach(button => button.add
 document.addEventListener('click', () => document.querySelectorAll('.metric-detail-trigger').forEach(button => button.setAttribute('aria-expanded', 'false')));
 $('#editBudget').addEventListener('click', openBudget);
 $('#openBalanceModal').addEventListener('click', openBalanceModal);
+$('#paymentNotificationAccess').addEventListener('click', () => window.EveryCentAndroid?.openPaymentNotificationSettings());
 $('#budgetForm').addEventListener('submit', async (event) => {
   event.preventDefault(); const amount = Number(new FormData(event.target).get('budget'));
   const { data: row, error } = await db.from('budgets').upsert({ user_id: user.id, monthly_amount: amount, updated_at: new Date().toISOString() }, { onConflict: 'user_id' }).select('monthly_amount').single();
@@ -620,7 +666,11 @@ async function initialize() {
     window.location.replace('signin.html');
     return;
   }
-  user = verifiedUser; renderProfile(user); await loadData();
+  user = verifiedUser; renderProfile(user); await loadData(); renderPaymentNotificationInbox();
+  if (window.EveryCentAndroid) {
+    window.setInterval(renderPaymentNotificationInbox, 6000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) renderPaymentNotificationInbox(); });
+  }
 }
 
 db.auth.onAuthStateChange((_event, session) => { if (session && !user) { user = session.user; renderProfile(user); $('#authModal').close(); loadData(); } });
