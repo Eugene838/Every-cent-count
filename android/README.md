@@ -18,7 +18,7 @@ amounts. Alerts vary by bank, so some may need edits or may not be detected.
 
 ## Install
 
-Download [Every Cent Counts Android APK v1.1](https://github.com/Eugene838/Every-cent-count/raw/refs/tags/v1.1/releases/v1.1/Every-Cent-Counts.apk)
+Download [Every Cent Counts Android APK v1.1](https://github.com/Eugene838/Every-cent-count/raw/refs/heads/main/releases/v1.1/Every-Cent-Counts-v1.1.apk)
 to an Android 8.0 or newer phone. Open it from Files and allow that app to
 install unknown apps if Android requests it.
 Create or sign in with your existing account. Email verification links open in your usual

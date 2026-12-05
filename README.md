@@ -2,7 +2,7 @@
 
 Simple finance app tracker 
 
-Use the [web app](https://everycentcount.vercel.app/home) or download [Android APK v1.1](https://github.com/Eugene838/Every-cent-count/raw/refs/tags/v1.1/releases/v1.1/Every-Cent-Counts.apk).
+Use the [web app](https://everycentcount.vercel.app/home) or download [Android APK v1.1](https://github.com/Eugene838/Every-cent-count/raw/refs/heads/main/releases/v1.1/Every-Cent-Counts-v1.1.apk).
 
 ## What it includes
 
